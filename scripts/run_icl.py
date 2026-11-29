@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.evaluation.frozen import frozen_icl_context  # noqa: E402
 from src.evaluation.metrics import (  # noqa: E402
     compute_forecast_metrics,
     compute_seasonal_naive_scale,
@@ -617,9 +618,7 @@ def run_icl(
     backend_factory: Callable[..., ICLBackend] | None = None,
 ) -> list[Path]:
     """Programmatic entrypoint for local CLI or Azure Databricks notebook execution."""
-    model_list = (
-        list(ICL_MODELS) if list(models) == ["all"] else list(dict.fromkeys(models))
-    )
+    model_list = list(ICL_MODELS) if list(models) == ["all"] else list(dict.fromkeys(models))
     for model_name in model_list:
         if model_name not in ICL_MODEL_SPECS:
             raise ValueError(f"Unsupported ICL model '{model_name}'. Expected one of {ICL_MODELS}.")
@@ -628,6 +627,19 @@ def run_icl(
     for ctx in ctx_list:
         if ctx not in CONTEXT_PRESETS:
             raise ValueError(f"Unsupported context preset '{ctx}'. Expected {CONTEXT_PRESETS}.")
+
+    if split == "test_2024":
+        if not allow_test:
+            raise ValueError("test_2024 requires --allow-test")
+        selected_tasks = ("hourly", "daily") if task == "all" else (task,)
+        for selected_task in selected_tasks:
+            for model_name in model_list:
+                selected = frozen_icl_context(REPO_ROOT, selected_task, model_name)
+                if ctx_list != [selected]:
+                    raise ValueError(
+                        f"test_2024 requires the frozen 2023 context for {model_name}/"
+                        f"{selected_task}: --context-lengths {selected}. No test context sweep."
+                    )
 
     config = MLflowConfig.from_env(REPO_ROOT)
     client = None if max_origins is not None else configure_mlflow(config)

@@ -1,4 +1,4 @@
-"""Diagnostic validation plots logged as MLflow artifacts."""
+"""Diagnostic evaluation plots logged as MLflow artifacts."""
 
 from __future__ import annotations
 
@@ -40,15 +40,16 @@ def _plot_actual_vs_pred_sample(
     model_name: str,
 ) -> plt.Figure:
     if task == "hourly":
-        # Two weeks in spring including weekends and Easter holidays (2023-03-27 to 2023-04-10).
-        start, end = pd.Timestamp("2023-03-27"), pd.Timestamp("2023-04-10")
+        year = int(df["date_local"].dt.year.min())
+        start, end = pd.Timestamp(year, 3, 27), pd.Timestamp(year, 4, 10)
         sample = df.loc[(df["date_local"] >= start) & (df["date_local"] <= end)]
         if sample.empty:
             sample = df.iloc[: min(len(df), 14 * 24)]
         x_vals = pd.to_datetime(sample["timestamp_local"])
-        subtitle = "2-Week Hourly Sample (Incl. Weekends & Easter)"
+        subtitle = "2-Week Hourly Sample (Mar–Apr)"
     else:
-        start, end = pd.Timestamp("2023-03-01"), pd.Timestamp("2023-04-30")
+        year = int(df["date_local"].dt.year.min())
+        start, end = pd.Timestamp(year, 3, 1), pd.Timestamp(year, 4, 30)
         sample = df.loc[(df["date_local"] >= start) & (df["date_local"] <= end)]
         if sample.empty:
             sample = df.iloc[: min(len(df), 60)]
@@ -79,15 +80,13 @@ def _plot_mae_by_weekday(
     task: TaskType,
     model_name: str,
 ) -> plt.Figure:
-    mae_by_dow = (
-        df.groupby("day_of_week")["abs_error"].mean().reindex(range(7), fill_value=0.0)
-    )
+    mae_by_dow = df.groupby("day_of_week")["abs_error"].mean().reindex(range(7), fill_value=0.0)
     colors = ["#2d6a4f" if dow < 5 else "#e76f51" for dow in range(7)]
 
     fig, ax = plt.subplots(figsize=(8.5, 4.0))
     bars = ax.bar(WEEKDAY_NAMES, mae_by_dow.to_numpy() / 1000.0, color=colors, edgecolor="#222")
     ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
-    ax.set_title(f"{model_name} ({task}) — Validation MAE by Day of Week")
+    ax.set_title(f"{model_name} ({task}) — MAE by Day of Week")
     ax.set_ylabel("MAE (GWh)")
     ax.grid(True, axis="y", alpha=0.3)
     fig.tight_layout()
@@ -118,7 +117,8 @@ def _plot_daily_mae_over_time(
         color="#1d3557",
         label="7-Day Rolling Mean",
     )
-    ax.set_title(f"{model_name} ({task}) — Daily Validation MAE Across 2023")
+    years = ", ".join(str(y) for y in sorted(df["date_local"].dt.year.unique()))
+    ax.set_title(f"{model_name} ({task}) — Daily MAE Across {years}")
     ax.set_ylabel("MAE (GWh)")
     ax.grid(True, alpha=0.3)
     ax.legend()
