@@ -1,4 +1,4 @@
-"""Create/update four serverless jobs after Git sync. Never starts training."""
+"""Create/update one serverless evaluation workflow after Git sync. Never starts it."""
 
 from __future__ import annotations
 
@@ -24,39 +24,66 @@ def dependencies(filename: str) -> list[str]:
     ]
 
 
-def job_settings(family: str, repo: str, uc_prefix: str) -> dict:
-    """Describe a manually triggered job calling the existing model runner."""
-    if family not in FAMILIES:
-        raise ValueError(f"Unknown model family: {family}")
-    packages = dependencies("requirements.txt")
-    if family == "icl":
-        packages += dependencies("requirements-icl.txt")
+def job_settings(repo_url: str, commit: str, uc_prefix: str, results_volume: str) -> dict:
+    """One pinned-revision job, with independent CPU/ICL tasks and a final report."""
+    base = dependencies("requirements.txt")
+    tasks = []
+    for stage, environment, timeout, parents in (
+        ("preflight", "cpu", 600, ()),
+        ("cpu", "cpu", 28800, ("preflight",)),
+        ("icl", "icl", 129600, ("preflight",)),
+        ("leaderboard", "cpu", 1800, ("cpu", "icl")),
+    ):
+        task = {
+            "task_key": stage,
+            "environment_key": environment,
+            "max_retries": 0,
+            "timeout_seconds": timeout,
+            "spark_python_task": {
+                "python_file": "scripts/databricks/run_training.py",
+                "source": "GIT",
+                "parameters": [
+                    "--stage",
+                    stage,
+                    "--run-id",
+                    "{{job.run_id}}",
+                    "--commit",
+                    commit,
+                    "--uc-prefix",
+                    uc_prefix,
+                    "--results-volume",
+                    results_volume,
+                ],
+            },
+        }
+        if parents:
+            task["depends_on"] = [{"task_key": parent} for parent in parents]
+        tasks.append(task)
     return {
-        "name": f"electricity-demand-{family}",
-        "description": "Managed by GitHub Actions on main merges. Use Run now to execute.",
-        "tags": {"managed_by": MANAGED_BY, "model_family": family},
+        "name": "electricity-demand-evaluation",
+        "description": "Frozen 2023 settings, final 2024 evaluation. Start with Run now.",
+        "tags": {"managed_by": MANAGED_BY, "split": "test_2024", "git_commit": commit},
         "max_concurrent_runs": 1,
-        "timeout_seconds": 7200,
-        "queue": {"enabled": True},
+        "timeout_seconds": 144000,
+        "queue": {"enabled": False},
+        "git_source": {"git_url": repo_url, "git_provider": "gitHub", "git_commit": commit},
         "environments": [
             {
-                "environment_key": "training",
-                "spec": {"environment_version": "5", "dependencies": packages},
-            }
-        ],
-        "tasks": [
-            {
-                "task_key": f"run_{family}",
-                "environment_key": "training",
-                "max_retries": 0,
-                "timeout_seconds": 7200,
-                "spark_python_task": {
-                    "python_file": f"{repo}/scripts/databricks/run_training.py",
-                    "source": "WORKSPACE",
-                    "parameters": ["--family", family, "--uc-prefix", uc_prefix],
+                "environment_key": "cpu",
+                "spec": {
+                    "environment_version": "5",
+                    "dependencies": base,
                 },
-            }
+            },
+            {
+                "environment_key": "icl",
+                "spec": {
+                    "environment_version": "5",
+                    "dependencies": base + dependencies("requirements-icl.txt"),
+                },
+            },
         ],
+        "tasks": tasks,
     }
 
 
@@ -113,20 +140,23 @@ class DatabricksAPI:
 
 def main() -> None:
     api = DatabricksAPI(os.environ["DATABRICKS_HOST"], os.environ["DATABRICKS_TOKEN"])
-    repo = os.environ["GIT_FOLDER_PATH"].rstrip("/")
     uc_prefix = os.environ["MLFLOW_UC_PREFIX"]
-    if not repo.startswith("/Workspace/") or ".." in Path(repo).parts:
-        raise ValueError("GIT_FOLDER_PATH must be an absolute /Workspace/... path")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\.", uc_prefix):
         raise ValueError("MLFLOW_UC_PREFIX must be catalog.schema. including the final dot")
-
-    for family in FAMILIES:
-        job_id, action = api.upsert(job_settings(family, repo, uc_prefix))
-        message = f"{action} [electricity-demand-{family}]({api.host}/#job/{job_id})"
-        print(message)
-        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(summary, "a") as output:
-                output.write(f"- {message}\n")
+    repository = os.environ["GITHUB_REPOSITORY"]
+    commit = os.environ["SYNCED_COMMIT"]
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise ValueError("GITHUB_REPOSITORY must be owner/repository")
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise ValueError("SYNCED_COMMIT must be a full Git commit SHA")
+    volume = "/Volumes/" + uc_prefix.rstrip(".").replace(".", "/") + "/electricity_results"
+    settings = job_settings(f"https://github.com/{repository}.git", commit, uc_prefix, volume)
+    job_id, action = api.upsert(settings)
+    message = f"{action} [electricity-demand-evaluation]({api.host}/#job/{job_id})"
+    print(message)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as output:
+            output.write(f"- {message} (manual Run now; no training started).\n")
 
 
 if __name__ == "__main__":

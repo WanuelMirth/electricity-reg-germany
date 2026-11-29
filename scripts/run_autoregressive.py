@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.evaluation.frozen import frozen_ar_kwargs  # noqa: E402
 from src.evaluation.metrics import (  # noqa: E402
     compute_forecast_metrics,
     compute_seasonal_naive_scale,
@@ -104,6 +105,7 @@ def _build_models_for_task(
     selected: str,
     *,
     tune: bool,
+    frozen: bool = False,
 ) -> list[BaseForecaster]:
     if selected == "sarimax" and task == "hourly":
         raise ValueError(
@@ -113,11 +115,14 @@ def _build_models_for_task(
 
     models: list[BaseForecaster] = []
     if selected in {"all", "ridge_arx"}:
-        models.append(RidgeARXForecaster(task, tune=tune))
+        kwargs = frozen_ar_kwargs(REPO_ROOT, task, "ridge_arx") if frozen else {"tune": tune}
+        models.append(RidgeARXForecaster(task, **kwargs))
     if selected in {"all", "spline_arx"}:
-        models.append(SplineARXForecaster(task, tune=tune))
+        kwargs = frozen_ar_kwargs(REPO_ROOT, task, "spline_arx") if frozen else {"tune": tune}
+        models.append(SplineARXForecaster(task, **kwargs))
     if selected in {"all", "sarimax"} and task == "daily":
-        models.append(SARIMAXForecaster("daily", tune=tune))
+        kwargs = frozen_ar_kwargs(REPO_ROOT, task, "sarimax") if frozen else {"tune": tune}
+        models.append(SARIMAXForecaster("daily", **kwargs))
     return models
 
 
@@ -206,13 +211,11 @@ def run_task_autoregressive(
     )
     mase_scale = compute_seasonal_naive_scale(train_df, task)
 
-    models = _build_models_for_task(task, models_choice, tune=tune)
+    models = _build_models_for_task(task, models_choice, tune=tune, frozen=split == "test_2024")
     registered_model_name = config.registered_model_name(task)
     metric_prefix = "val_" if split == "val_2023" else "test_"
     primary_metric = f"{metric_prefix}mae"
-    predictions_filename = (
-        "val_predictions.csv" if split == "val_2023" else "test_predictions.csv"
-    )
+    predictions_filename = "val_predictions.csv" if split == "val_2023" else "test_predictions.csv"
     records: list[dict[str, Any]] = []
 
     for model in models:

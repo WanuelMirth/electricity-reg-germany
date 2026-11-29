@@ -80,5 +80,5 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Create or update the four training jobs
+      - name: Create or update the final evaluation workflow
         run: python scripts/databricks/deploy_jobs.py

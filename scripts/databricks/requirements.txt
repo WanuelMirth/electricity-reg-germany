@@ -1,6 +1,7 @@
 # Databricks serverless environment 5 (Python 3.12).
 # Databricks Connect requires pandas < 3 and pyarrow < 25.
 catboost==1.2.10
+databricks-sdk==0.170.0
 holidays==0.107
 lightgbm==4.7.0
 matplotlib==3.11.2
