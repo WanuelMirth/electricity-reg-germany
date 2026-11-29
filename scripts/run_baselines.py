@@ -1,13 +1,16 @@
-"""Run day-ahead baselines on the 2023 validation set and log to MLflow."""
+"""Run day-ahead baselines on 2023 validation or locked 2024 test set and log to MLflow."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
-import mlflow
+os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
+
+import mlflow  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -19,6 +22,7 @@ from src.evaluation.metrics import (  # noqa: E402
 )
 from src.evaluation.plots import create_validation_plots  # noqa: E402
 from src.evaluation.splits import (  # noqa: E402
+    SplitType,
     TaskType,
     get_split_frames,
     load_feature_dataset,
@@ -34,21 +38,34 @@ from src.tracking.mlflow_utils import (  # noqa: E402
     get_git_metadata,
     log_and_register_pyfunc_model,
     log_forecast_outputs,
+    log_pyfunc_model,
     save_validation_summary,
     start_forecast_run,
 )
 
 
 def parse_args() -> argparse.Namespace:
-    """Parse command-line options for baseline validation runs."""
+    """Parse command-line options for baseline validation/test runs."""
     parser = argparse.ArgumentParser(
-        description="Evaluate day-ahead baseline forecasters on the 2023 validation set."
+        description="Evaluate day-ahead baseline forecasters and log to MLflow."
     )
     parser.add_argument(
         "--task",
         choices=["hourly", "daily", "all"],
         default="all",
         help="Forecasting task resolution to evaluate (default: all).",
+    )
+    parser.add_argument(
+        "--split",
+        choices=["val_2023", "test_2024"],
+        default="val_2023",
+        help="Evaluation split (default: val_2023; test_2024 requires --allow-test).",
+    )
+    parser.add_argument(
+        "--allow-test",
+        action="store_true",
+        default=False,
+        help="Unlock final 2024 test evaluation (use only for frozen final evaluation).",
     )
     parser.add_argument(
         "--auto-promote",
@@ -59,13 +76,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=REPO_ROOT / "results" / "val_2023",
-        help="Directory for git-tracked JSON validation summaries.",
+        default=None,
+        help="Directory for git-tracked JSON summaries (default: results/<split>).",
     )
     return parser.parse_args()
 
 
-def _format_alias_label(version: str, final_aliases: dict[str, str | None]) -> str:
+def _format_alias_label(version: str | None, final_aliases: dict[str, str | None]) -> str:
+    if version is None:
+        return "-"
     if final_aliases.get("champion") == version:
         return "@champion"
     if final_aliases.get("challenger") == version:
@@ -75,27 +94,35 @@ def _format_alias_label(version: str, final_aliases: dict[str, str | None]) -> s
 
 def _print_task_summary(
     task: TaskType,
+    split: SplitType,
     registered_model_name: str,
     records: list[dict[str, Any]],
     final_aliases: dict[str, str | None],
     summary_path: Path,
+    metric_prefix: str,
 ) -> None:
-    print(f"\n=== {task.upper()} VALIDATION SUMMARY (2023) | Registry: {registered_model_name} ===")
+    primary_key = f"{metric_prefix}mae"
+    print(
+        f"\n=== {task.upper()} BASELINE SUMMARY ({split}) "
+        f"| Registry: {registered_model_name} ==="
+    )
     header = (
         f"{'Model':<28} {'Ver':>3} {'MAE':>9} {'RMSE':>9} "
-        f"{'MAPE%':>7} {'MASE':>6} {'WkndMAE':>9} {'Gate':<16} {'Alias':<11}"
+        f"{'MAPE%':>7} {'MASE':>6} {'WkndMAE':>9} {'Gate':<18} {'Alias':<11}"
     )
     print(header)
     print("-" * len(header))
-    for rec in sorted(records, key=lambda r: r["metrics"]["val_mae"]):
+    for rec in sorted(records, key=lambda r: r["metrics"][primary_key]):
         m = rec["metrics"]
-        ver = str(rec["registered_version"])
+        ver = rec.get("registered_version")
+        ver_str = str(ver) if ver is not None else "-"
         alias = _format_alias_label(ver, final_aliases)
-        wknd = m.get("val_mae_weekend", float("nan"))
+        wknd = m.get(f"{metric_prefix}mae_weekend", float("nan"))
+        gate = rec.get("quality_gate", "n/a")
         print(
-            f"{rec['model_name']:<28} {ver:>3} {m['val_mae']:>9.2f} {m['val_rmse']:>9.2f} "
-            f"{m['val_mape']:>7.2f} {m['val_mase']:>6.3f} {wknd:>9.2f} "
-            f"{rec['quality_gate']:<16} {alias:<11}"
+            f"{rec['model_name']:<28} {ver_str:>3} {m[primary_key]:>9.2f} "
+            f"{m[f'{metric_prefix}rmse']:>9.2f} {m[f'{metric_prefix}mape']:>7.2f} "
+            f"{m[f'{metric_prefix}mase']:>6.3f} {wknd:>9.2f} {gate:<18} {alias:<11}"
         )
     print(f"Summary JSON: {summary_path}")
 
@@ -105,16 +132,18 @@ def run_task_baselines(
     *,
     client: Any,
     config: MLflowConfig,
+    split: SplitType = "val_2023",
+    allow_test: bool = False,
     auto_promote: bool,
     output_dir: Path,
     git_meta: dict[str, str],
-) -> None:
+) -> Path:
     """Run all baseline models for one task and log/register them in MLflow."""
     df = load_feature_dataset(task, repo_root=REPO_ROOT)
     train_df, eval_full_df, start_date, end_date = get_split_frames(
         df,
-        split="val_2023",
-        allow_test=False,
+        split=split,
+        allow_test=allow_test,
     )
     mase_scale = compute_seasonal_naive_scale(train_df, task)
 
@@ -123,6 +152,11 @@ def run_task_baselines(
         SeasonalNaiveBaseline(task),
     ]
     registered_model_name = config.registered_model_name(task)
+    metric_prefix = "val_" if split == "val_2023" else "test_"
+    primary_metric = f"{metric_prefix}mae"
+    predictions_filename = (
+        "val_predictions.csv" if split == "val_2023" else "test_predictions.csv"
+    )
     records: list[dict[str, Any]] = []
 
     for model in models:
@@ -136,7 +170,7 @@ def run_task_baselines(
         metrics = compute_forecast_metrics(
             backtest.predictions_df,
             mase_scale=mase_scale,
-            prefix="val_",
+            prefix=metric_prefix,
         )
         figures = create_validation_plots(
             backtest.predictions_df,
@@ -145,51 +179,74 @@ def run_task_baselines(
         )
 
         with start_forecast_run(
-            f"{model.name}_{task}_val_2023",
+            f"{model.name}_{task}_{split}",
             task=task,
-            split="val_2023",
+            split=split,
             model_family=model.family,
             model_name=model.name,
             params=model.get_params(),
         ) as run:
-            log_forecast_outputs(backtest.predictions_df, metrics, figures)
+            log_forecast_outputs(
+                backtest.predictions_df,
+                metrics,
+                figures,
+                predictions_filename=predictions_filename,
+            )
 
             version_tags = {
                 "model_name": model.name,
                 "model_family": model.family,
                 "task": task,
-                "split": "val_2023",
-                "val_mae": f"{metrics['val_mae']:.4f}",
-                "val_mase": f"{metrics['val_mase']:.4f}",
+                "split": split,
+                primary_metric: f"{metrics[primary_metric]:.4f}",
+                f"{metric_prefix}mase": f"{metrics[f'{metric_prefix}mase']:.4f}",
                 "git_commit": git_meta["git_commit"],
             }
-            mv = log_and_register_pyfunc_model(
-                client,
-                pyfunc_model=model.to_pyfunc_model(),
-                registered_model_name=registered_model_name,
-                input_example=backtest.input_example,
-                sample_output=backtest.sample_output,
-                pip_requirements=model.pip_requirements(),
-                version_tags=version_tags,
-            )
 
-            gate = evaluate_quality_gate(
-                client,
-                registered_model_name,
-                candidate_metric=metrics[config.primary_metric],
-                metric_name=config.primary_metric,
-            )
-            mlflow.set_tags({"quality_gate": gate.status})
-            if gate.improvement_pct is not None:
-                mlflow.log_metric("gate_improvement_pct", gate.improvement_pct)
+            registered_version: str | None = None
+            gate_status = "skipped_test_split"
+            gate_improvement_pct: float | None = None
+            aliases: dict[str, str | None] = {"champion": None, "challenger": None}
 
-            aliases = apply_quality_gate_aliases(
-                client,
-                registered_model_name,
-                str(mv.version),
-                gate,
-                auto_promote=auto_promote,
-            )
+            if split == "val_2023":
+                mv = log_and_register_pyfunc_model(
+                    client,
+                    pyfunc_model=model.to_pyfunc_model(),
+                    registered_model_name=registered_model_name,
+                    input_example=backtest.input_example,
+                    sample_output=backtest.sample_output,
+                    pip_requirements=model.pip_requirements(),
+                    version_tags=version_tags,
+                )
+                registered_version = str(mv.version)
+
+                gate = evaluate_quality_gate(
+                    client,
+                    registered_model_name,
+                    candidate_metric=metrics[config.primary_metric],
+                    metric_name=config.primary_metric,
+                )
+                gate_status = gate.status
+                gate_improvement_pct = gate.improvement_pct
+                mlflow.set_tags({"quality_gate": gate.status})
+                if gate.improvement_pct is not None:
+                    mlflow.log_metric("gate_improvement_pct", gate.improvement_pct)
+
+                aliases = apply_quality_gate_aliases(
+                    client,
+                    registered_model_name,
+                    registered_version,
+                    gate,
+                    auto_promote=auto_promote,
+                )
+            else:
+                log_pyfunc_model(
+                    pyfunc_model=model.to_pyfunc_model(),
+                    input_example=backtest.input_example,
+                    sample_output=backtest.sample_output,
+                    pip_requirements=model.pip_requirements(),
+                )
+                mlflow.set_tags({"quality_gate": gate_status})
 
             records.append(
                 {
@@ -197,52 +254,90 @@ def run_task_baselines(
                     "model_family": model.family,
                     "run_id": run.info.run_id,
                     "registered_model_name": registered_model_name,
-                    "registered_version": str(mv.version),
-                    "quality_gate": gate.status,
-                    "gate_improvement_pct": gate.improvement_pct,
+                    "registered_version": registered_version,
+                    "quality_gate": gate_status,
+                    "gate_improvement_pct": gate_improvement_pct,
                     "params": model.get_params(),
                     "metrics": metrics,
                     "aliases_after_run": aliases,
                 }
             )
 
-    final_aliases = get_champion_challenger_aliases(client, registered_model_name)
+    final_aliases = (
+        get_champion_challenger_aliases(client, registered_model_name)
+        if split == "val_2023"
+        else {"champion": None, "challenger": None}
+    )
     for rec in records:
-        ver = str(rec["registered_version"])
-        rec["is_champion"] = final_aliases.get("champion") == ver
-        rec["is_challenger"] = final_aliases.get("challenger") == ver
+        ver = rec.get("registered_version")
+        rec["is_champion"] = ver is not None and final_aliases.get("champion") == str(ver)
+        rec["is_challenger"] = ver is not None and final_aliases.get("challenger") == str(ver)
 
     summary_path = save_validation_summary(
         records,
         task=task,
-        split="val_2023",
-        primary_metric=config.primary_metric,
+        split=split,
+        primary_metric=primary_metric,
         output_path=output_dir / f"baselines_{task}.json",
         git_metadata=git_meta,
     )
-    _print_task_summary(task, registered_model_name, records, final_aliases, summary_path)
+    _print_task_summary(
+        task,
+        split,
+        registered_model_name,
+        records,
+        final_aliases,
+        summary_path,
+        metric_prefix,
+    )
+    return summary_path
 
 
-def main() -> None:
-    """Entrypoint for baseline validation runs."""
-    args = parse_args()
+def run_baselines(
+    *,
+    task: str = "all",
+    split: SplitType = "val_2023",
+    allow_test: bool = False,
+    auto_promote: bool = True,
+    output_dir: Path | None = None,
+) -> list[Path]:
+    """Programmatic entrypoint for baseline validation/test runs."""
     config = MLflowConfig.from_env(REPO_ROOT)
     client = configure_mlflow(config)
     git_meta = get_git_metadata(REPO_ROOT)
 
-    tasks: list[TaskType] = ["hourly", "daily"] if args.task == "all" else [args.task]
-    for task in tasks:
-        run_task_baselines(
-            task,
-            client=client,
-            config=config,
-            auto_promote=args.auto_promote,
-            output_dir=args.output_dir,
-            git_meta=git_meta,
+    dest_dir = output_dir or (REPO_ROOT / "results" / split)
+    tasks: list[TaskType] = ["hourly", "daily"] if task == "all" else [task]  # type: ignore[list-item]
+    written_paths: list[Path] = []
+    for current_task in tasks:
+        written_paths.append(
+            run_task_baselines(
+                current_task,
+                client=client,
+                config=config,
+                split=split,
+                allow_test=allow_test,
+                auto_promote=auto_promote,
+                output_dir=dest_dir,
+                git_meta=git_meta,
+            )
         )
 
     print("\nInspect runs & registry in MLflow UI:")
     print(f"  uv run mlflow ui --backend-store-uri {config.tracking_uri}")
+    return written_paths
+
+
+def main() -> None:
+    """Entrypoint for baseline validation/test runs."""
+    args = parse_args()
+    run_baselines(
+        task=args.task,
+        split=args.split,
+        allow_test=args.allow_test,
+        auto_promote=args.auto_promote,
+        output_dir=args.output_dir,
+    )
 
 
 if __name__ == "__main__":

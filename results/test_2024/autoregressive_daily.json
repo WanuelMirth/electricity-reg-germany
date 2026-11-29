@@ -1,0 +1,120 @@
+{
+  "task": "daily",
+  "split": "test_2024",
+  "primary_metric": "test_mae",
+  "generated_at_utc": "2026-11-29T14:04:52.059698+00:00",
+  "git_commit": "55e605b",
+  "git_dirty": "true",
+  "models": [
+    {
+      "model_name": "sarimax",
+      "model_family": "autoregressive",
+      "run_id": "3e5c1495d99141709fe18c9b2a7b4875",
+      "registered_model_name": "de-load-daily",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 253.786,
+      "params": {
+        "task": "daily",
+        "tune": true,
+        "selected_order": "(2, 0, 1)",
+        "selected_seasonal_order": "(1, 0, 1, 7)",
+        "residual_window": 42,
+        "maxiter": 300,
+        "n_exog_features": 19,
+        "converged": false,
+        "train_aic": -1541.38,
+        "cv_best_mae": 19294.2337
+      },
+      "metrics": {
+        "test_mae": 21163.784999032392,
+        "test_rmse": 30210.774910729575,
+        "test_mape": 1.7145745074411065,
+        "test_smape": 1.7077419293830225,
+        "test_mase": 0.39360723342698156,
+        "test_mae_weekday": 20667.639611041708,
+        "test_mae_weekend": 19637.649852423354,
+        "test_mae_holiday": 46913.83478385073
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    },
+    {
+      "model_name": "spline_arx",
+      "model_family": "autoregressive",
+      "run_id": "bcf2736d50c34841b4f235f5d05c85a6",
+      "registered_model_name": "de-load-daily",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 15.753,
+      "params": {
+        "task": "daily",
+        "tune": true,
+        "selected_alpha": 1.0,
+        "selected_n_knots": 5,
+        "selected_include_trend": true,
+        "uses_prev_day_24h_profile": false,
+        "n_input_features": 33,
+        "stratified_by_hour": false,
+        "cv_best_mae": 23442.7433
+      },
+      "metrics": {
+        "test_mae": 22514.49105998835,
+        "test_rmse": 32398.037914795044,
+        "test_mape": 1.8326387608562862,
+        "test_smape": 1.8415652329924057,
+        "test_mase": 0.41872786642576876,
+        "test_mae_weekday": 19638.201270781952,
+        "test_mae_weekend": 27076.44223438432,
+        "test_mae_holiday": 45015.01969213604
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    },
+    {
+      "model_name": "ridge_arx",
+      "model_family": "autoregressive",
+      "run_id": "4553dfcf2f5648949785b1dec8234206",
+      "registered_model_name": "de-load-daily",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 13.249,
+      "params": {
+        "task": "daily",
+        "tune": true,
+        "selected_alpha": 0.1,
+        "selected_include_trend": true,
+        "n_features": 38,
+        "stratified_by_hour": false,
+        "cv_best_mae": 23815.4652
+      },
+      "metrics": {
+        "test_mae": 23286.717573523136,
+        "test_rmse": 33384.313595009444,
+        "test_mape": 1.8931890550792665,
+        "test_smape": 1.9035852127128168,
+        "test_mase": 0.43308985042746256,
+        "test_mae_weekday": 20653.33968960527,
+        "test_mae_weekend": 27091.706073285277,
+        "test_mae_holiday": 47401.176199715905
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    }
+  ]
+}

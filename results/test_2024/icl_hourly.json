@@ -1,0 +1,163 @@
+{
+  "task": "hourly",
+  "split": "test_2024",
+  "primary_metric": "test_mae",
+  "generated_at_utc": "2026-11-29T14:47:29.424606+00:00",
+  "git_commit": "55e605b",
+  "git_dirty": "true",
+  "models": [
+    {
+      "model_name": "timestral_209m",
+      "model_family": "icl",
+      "run_id": "7efb9885a2784975927887050a6d0449",
+      "registered_model_name": "de-load-hourly",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 1784.093,
+      "total_sweep_runtime_sec": 1784.093,
+      "params": {
+        "task": "hourly",
+        "model_name": "timestral_209m",
+        "model_id": "mistralai/Timestral-209M",
+        "license": "Modified MIT (weights) / Apache 2.0 (code)",
+        "context_preset": "max",
+        "max_history_steps": 32768,
+        "model_max_context": 32768,
+        "weather_mode": "observed_historical",
+        "point_estimate": "median",
+        "covariate_cols": [
+          "time_years",
+          "hour",
+          "day_of_week",
+          "month",
+          "day_of_year",
+          "is_weekend",
+          "holiday_weight",
+          "is_bridge_day",
+          "is_christmas_shutdown",
+          "temp_c",
+          "solar_radiation_wm2",
+          "wind_speed_kmh"
+        ],
+        "n_covariates": 12,
+        "device": "auto",
+        "train_rows": 43824,
+        "effective_context_min": 32768,
+        "effective_context_max": 32768,
+        "selected_context_preset": "max",
+        "tested_context_presets": "max",
+        "context_sweep": [
+          {
+            "context_preset": "max",
+            "max_history_steps": 32768,
+            "effective_context_min": 32768,
+            "effective_context_max": 32768,
+            "test_mae": 968.1678362381176,
+            "test_rmse": 1335.9197109563318,
+            "test_mase": 0.39296196492674695,
+            "runtime_sec": 1784.093,
+            "peak_gpu_memory_mb": 2503.36,
+            "child_run_id": "da9a307c3bcb4d979861bb6e9c254071"
+          }
+        ]
+      },
+      "metrics": {
+        "test_mae": 968.1678362381176,
+        "test_rmse": 1335.9197109563318,
+        "test_mape": 1.855059519205408,
+        "test_smape": 1.8521679052667674,
+        "test_mase": 0.39296196492674695,
+        "test_mae_weekday": 939.0898909829433,
+        "test_mae_weekend": 933.146060540615,
+        "test_mae_holiday": 1962.7886482007575,
+        "test_r2": 0.9785267115168963,
+        "runtime_sec": 1784.093,
+        "peak_gpu_memory_mb": 2503.36
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    },
+    {
+      "model_name": "timeh2o_v1",
+      "model_family": "icl",
+      "run_id": "e4695b3298fe4ae9be4ab29bc16603c1",
+      "registered_model_name": "de-load-hourly",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 370.578,
+      "total_sweep_runtime_sec": 370.578,
+      "params": {
+        "task": "hourly",
+        "model_name": "timeh2o_v1",
+        "model_id": "h2oai/timeh2o-v1",
+        "license": "H2O Model Non-Commercial License v1.0",
+        "context_preset": "max",
+        "max_history_steps": 16384,
+        "model_max_context": 16384,
+        "weather_mode": "observed_historical",
+        "point_estimate": "median",
+        "covariate_cols": [
+          "time_years",
+          "hour",
+          "day_of_week",
+          "month",
+          "day_of_year",
+          "is_weekend",
+          "holiday_weight",
+          "is_bridge_day",
+          "is_christmas_shutdown",
+          "temp_c",
+          "solar_radiation_wm2",
+          "wind_speed_kmh"
+        ],
+        "n_covariates": 12,
+        "device": "auto",
+        "patch_ensemble": true,
+        "train_rows": 43824,
+        "effective_context_min": 16384,
+        "effective_context_max": 16384,
+        "selected_context_preset": "max",
+        "tested_context_presets": "max",
+        "context_sweep": [
+          {
+            "context_preset": "max",
+            "max_history_steps": 16384,
+            "effective_context_min": 16384,
+            "effective_context_max": 16384,
+            "test_mae": 1044.3082379272685,
+            "test_rmse": 1683.4943572825284,
+            "test_mase": 0.42386598873148085,
+            "runtime_sec": 370.578,
+            "peak_gpu_memory_mb": 1324.9,
+            "child_run_id": "5806045e498b489eafc123879aad5794"
+          }
+        ]
+      },
+      "metrics": {
+        "test_mae": 1044.3082379272685,
+        "test_rmse": 1683.4943572825284,
+        "test_mape": 2.034741106684379,
+        "test_smape": 2.009181193179011,
+        "test_mase": 0.42386598873148085,
+        "test_mae_weekday": 933.2426665992282,
+        "test_mae_weekend": 941.8098457845052,
+        "test_mae_holiday": 4547.698345762311,
+        "test_r2": 0.9658994665173812,
+        "runtime_sec": 370.578,
+        "peak_gpu_memory_mb": 1324.9
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    }
+  ]
+}

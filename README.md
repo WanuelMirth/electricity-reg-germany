@@ -66,7 +66,7 @@ src/
   models/                 BaseForecaster, backtest runner, baselines, trees, autoregressive, icl
   tracking/               Portable MLflow logging, quality gate, aliases, leaderboard renderer
 scripts/                  CLI runners: run_baselines.py, run_trees.py, run_autoregressive.py,
-                          run_icl.py, build_leaderboard.py, promote_model.py
+                          run_icl.py, run_test_2024.py, build_leaderboard.py, promote_model.py
 results/
   validation_leaderboard.md   Combined 2023 validation table (generated via build_leaderboard.py)
   validation_findings.md      Concise 2023 validation takeaways per model family
@@ -117,12 +117,12 @@ uv run python scripts/run_trees.py --no-auto-promote
 uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --port 5002
 ```
 
-**Training protocol:** fit trial models on 2019–2021, select hyperparameters by
-2022 MAE, then refit on 2019–2022. The shared rolling backtest evaluates all days
-of 2023 with fixed fitted models and updated past-load features. Each local
+**Training protocol:** fit trial models on 2019–2021 (or 2019–2022 for `test_2024`), select hyperparameters by
+the final training year's MAE, then refit on all training years. The shared rolling backtest evaluates all days
+of the target split with fixed fitted models and updated past-load features. Each local
 forecast starts at midnight and predicts the following calendar day: 23, 24 or
 25 hourly rows, or one daily total. It assumes the entire previous day's load
-is available then. The runner does not offer access to the 2024 test split.
+is available then. Access to `test_2024` is locked by default and requires `--split test_2024 --allow-test`.
 
 All models use the existing 23 hourly / 19 daily features. Only the
 first seven training days are removed for missing lag history; any remaining
@@ -184,3 +184,30 @@ uv run --extra icl python scripts/run_icl.py --split test_2024 --allow-test --co
 ```
 
 **Context sweep & storage:** Each `(task, model)` evaluates all requested context presets on `val_2023` under nested MLflow child runs, records runtime and peak GPU VRAM (`peak_gpu_memory_mb`), logs the full comparison table to `tuning/context_sweep.json`, and keeps the winning context version per model in `results/val_2023/icl_<task>.json`, `results/validation_leaderboard.md`, and the MLflow Model Registry. Like the tree and autoregressive families, ICL models use `weather_mode=observed_historical` and strict midnight day-ahead rolling origins (`date_local < origin_date`).
+
+## Final Locked Test Run (`test_2024`)
+
+All four model families share the unified `--split test_2024 --allow-test` contract (training/tuning strictly on `2019–2023`, evaluating all 366 days of `2024` one day at a time, saving summaries to `results/test_2024/*.json` and `results/test_leaderboard.md`, and logging `test_predictions.csv` + PyFunc models to MLflow without modifying `@champion`/`@challenger` aliases).
+
+On the local GTX 1080 Ti (`cu126`), always pass `--no-sync` to `uv run` so `uv` keeps the Pascal-compatible PyTorch wheel; on Databricks/modern CUDA, use `--extra icl` instead.
+
+```powershell
+# 1. Preflight check & command preview (verifies 2024 data, CUDA GPU, and HF model cache)
+uv run --no-sync python scripts/run_test_2024.py --dry-run
+
+# 2. Full unified test_2024 evaluation across all 4 families + test_leaderboard.md
+uv run --no-sync python scripts/run_test_2024.py --allow-test
+
+# Optional: run or resume a subset of families (e.g., ICL only)
+uv run --no-sync python scripts/run_test_2024.py --allow-test --families icl
+```
+
+Equivalent individual commands:
+
+```powershell
+uv run --no-sync python scripts/run_baselines.py --split test_2024 --allow-test
+uv run --no-sync python scripts/run_autoregressive.py --split test_2024 --allow-test
+uv run --no-sync python scripts/run_trees.py --split test_2024 --allow-test
+uv run --no-sync python scripts/run_icl.py --split test_2024 --allow-test --context-lengths max
+uv run --no-sync python scripts/build_leaderboard.py --split test_2024
+```
