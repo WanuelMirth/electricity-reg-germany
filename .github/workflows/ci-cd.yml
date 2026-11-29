@@ -1,4 +1,4 @@
-name: CI and Databricks Git sync
+name: CI and Databricks deployment
 
 on:
   push:
@@ -13,6 +13,8 @@ permissions:
 jobs:
   test-and-lint:
     runs-on: ubuntu-latest
+    env:
+      MLFLOW_DISABLE_TELEMETRY: 'true'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,7 +23,7 @@ jobs:
         uses: astral-sh/setup-uv@v4
 
       - name: Set up Python
-        run: uv python install 3.11
+        run: uv python install 3.13
 
       - name: Install dependencies
         run: uv sync --frozen
@@ -33,6 +35,7 @@ jobs:
         run: uv run pytest
 
   sync:
+    name: Sync main and configure Databricks jobs
     needs: test-and-lint
     if: >-
       github.event_name == 'pull_request' &&
@@ -47,6 +50,7 @@ jobs:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST || secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
       GIT_FOLDER_PATH: ${{ vars.DATABRICKS_GIT_FOLDER_PATH || '/Workspace/Shared/electricity-reg-germany' }}
+      MLFLOW_UC_PREFIX: ${{ vars.MLFLOW_UC_PREFIX || secrets.MLFLOW_UC_PREFIX || 'ai_deployment_databricks.default.' }}
     steps:
       - name: Pull main into the shared Databricks Git folder
         shell: bash
@@ -58,8 +62,23 @@ jobs:
             -H "Authorization: Bearer $DATABRICKS_TOKEN" \
             --get --data-urlencode "path=$GIT_FOLDER_PATH" \
             "$host/api/2.0/workspace/get-status" | jq -er '.object_id')
-          curl --silent --show-error --fail-with-body --max-time 120 \
+          response=$(curl --silent --show-error --fail-with-body --max-time 120 \
             -X PATCH -H "Authorization: Bearer $DATABRICKS_TOKEN" \
             -H 'Content-Type: application/json' --data '{"branch":"main"}' \
-            "$host/api/2.0/repos/$repo_id"
+            "$host/api/2.0/repos/$repo_id")
+          echo "SYNCED_COMMIT=$(jq -er '.head_commit_id' <<< "$response")" >> "$GITHUB_ENV"
           echo "Synced main into $GIT_FOLDER_PATH" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout the synced commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SYNCED_COMMIT }}
+          persist-credentials: false
+
+      - name: Set up deployment Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Create or update the four training jobs
+        run: python scripts/databricks/deploy_jobs.py

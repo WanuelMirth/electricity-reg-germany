@@ -227,3 +227,13 @@ mlruns/
 mlartifacts/
 mlflow.db
 mlflow.db-*
+
+# Terraform local configuration, caches, state and saved plans
+**/.terraform/
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
