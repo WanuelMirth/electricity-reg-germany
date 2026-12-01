@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -123,6 +124,8 @@ def configure_mlflow(config: MLflowConfig) -> MlflowClient:
 
 def get_git_metadata(repo_root: Path | None = None) -> dict[str, str]:
     """Read current git short commit hash and dirty status safely."""
+    if commit := os.environ.get("ELECTRICITY_GIT_COMMIT"):
+        return {"git_commit": commit, "git_dirty": "false"}
     try:
         root = repo_root or find_repo_root()
         commit = subprocess.run(
@@ -166,6 +169,8 @@ def start_forecast_run(
     }
     if extra_tags:
         tags.update({k: str(v) for k, v in extra_tags.items()})
+    if workflow_run := os.environ.get("ELECTRICITY_WORKFLOW_RUN_ID"):
+        tags["workflow_run_id"] = workflow_run
 
     with mlflow.start_run(run_name=run_name) as run:
         mlflow.set_tags(tags)
@@ -195,6 +200,11 @@ def log_forecast_outputs(
         pred_path = Path(tmp_dir) / predictions_filename
         predictions_df.to_csv(pred_path, index=False)
         mlflow.log_artifact(str(pred_path), artifact_path="predictions")
+        if output_dir := os.environ.get("ELECTRICITY_OUTPUT_DIR"):
+            run = mlflow.active_run()
+            destination = Path(output_dir) / "predictions" / run.info.run_id
+            destination.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pred_path, destination / predictions_filename)
 
 
 def log_pyfunc_model(

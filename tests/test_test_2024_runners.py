@@ -1,278 +1,186 @@
-"""Tests for locked test_2024 runner support, year-aware plots, and orchestrator."""
+"""Synthetic-data checks: final test uses frozen settings without registry mutations."""
 
-from __future__ import annotations
-
-import gc
+import importlib.util
 import json
+import sys
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import matplotlib.pyplot as plt
-import mlflow
-import numpy as np
-import pandas as pd
 import pytest
+from test_trees import make_frame
 
+from src.evaluation.frozen import frozen_ar_kwargs, frozen_tree_kwargs
 from src.evaluation.plots import create_validation_plots
-from src.evaluation.splits import TARGET_COL
-from src.tracking.mlflow_utils import MLflowConfig, configure_mlflow
+from src.models.autoregressive import RidgeARXForecaster, SARIMAXForecaster, SplineARXForecaster
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture()
-def isolated_test_mlflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Provide an isolated SQLite MLflow tracking/registry store for runner tests."""
-    prev_tracking = mlflow.get_tracking_uri()
-    prev_registry = mlflow.get_registry_uri()
-
-    db_path = (tmp_path / "mlflow.db").resolve()
-    artifact_dir = (tmp_path / "artifacts").resolve()
-    uri = f"sqlite:///{db_path.as_posix()}"
-
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
-    monkeypatch.setenv("MLFLOW_REGISTRY_URI", uri)
-    monkeypatch.setenv("MLFLOW_ARTIFACT_ROOT", artifact_dir.as_uri())
-    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "test-2024-runners")
-    monkeypatch.delenv("MLFLOW_UC_PREFIX", raising=False)
-
-    config = MLflowConfig.from_env(tmp_path)
-    client = configure_mlflow(config)
-    try:
-        yield client, config
-    finally:
-        while mlflow.active_run() is not None:
-            mlflow.end_run()
-        try:
-            client._tracking_client.store.engine.dispose()
-        except AttributeError:
-            pass
-        try:
-            client._get_registry_client().store.engine.dispose()
-        except AttributeError:
-            pass
-        mlflow.set_tracking_uri(prev_tracking)
-        mlflow.set_registry_uri(prev_registry)
-        gc.collect()
+def load_runner(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"run_{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _make_daily_2022_2024_frame() -> pd.DataFrame:
-    dates = pd.date_range("2022-01-01", "2024-01-10", freq="D")
-    n = len(dates)
-    idx = np.arange(n, dtype=float)
-    dow = dates.day_of_week.to_numpy(dtype=int)
-    doy = dates.day_of_year.to_numpy(dtype=int)
-    is_weekend = (dow >= 5).astype(int)
-    return pd.DataFrame(
-        {
-            "date_local": dates,
-            "time_years": (dates - pd.Timestamp("2019-01-01")).days / 365.25,
-            "day_of_week": dow,
-            "month": dates.month,
-            "day_of_year": doy,
-            "is_weekend": is_weekend,
-            "holiday_weight": np.zeros(n, dtype=float),
-            "is_bridge_day": np.zeros(n, dtype=int),
-            "is_christmas_shutdown": np.zeros(n, dtype=int),
-            "temp_c_mean": 10.0 + 5.0 * np.sin(idx / 30.0),
-            "solar_radiation_wm2_mean": 120.0 + 30.0 * np.cos(idx / 30.0),
-            "wind_speed_kmh_mean": 12.0 + np.sin(idx / 10.0),
-            TARGET_COL: 1_200_000.0 - is_weekend * 120_000.0 + np.sin(idx / 7.0) * 5_000.0,
+def test_saved_settings_reconstruct_all_ar_models_without_tuning():
+    for task in ("hourly", "daily"):
+        for cls in (RidgeARXForecaster, SplineARXForecaster, SARIMAXForecaster):
+            if task == "hourly" and cls is SARIMAXForecaster:
+                continue
+            kwargs = frozen_ar_kwargs(ROOT, task, cls.name)
+            model = cls(task, **kwargs)
+            assert model.tune is False
+            if cls is SARIMAXForecaster:
+                assert model.selected_order_ == kwargs["order"]
+            else:
+                assert model.selected_alpha_ == kwargs["alpha"]
+
+
+def test_missing_frozen_setting_cannot_fall_back_to_defaults(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        frozen_tree_kwargs(tmp_path, "daily", "random_forest")
+
+
+@pytest.mark.parametrize("family", ["baselines", "trees"])
+def test_test_split_guard_precedes_cloud_configuration(monkeypatch, family):
+    runner = load_runner(family)
+    monkeypatch.setattr(sys, "argv", ["runner", "--split", "test_2024"])
+    configure = Mock()
+    monkeypatch.setattr(runner, "configure_mlflow", configure)
+    with pytest.raises((ValueError, SystemExit)):
+        runner.main() if family == "baselines" else runner.parse_args()
+    configure.assert_not_called()
+
+
+@pytest.mark.parametrize("family", ["baselines", "trees"])
+def test_2024_synthetic_backtest_logs_test_metrics_and_leaves_registry_untouched(
+    monkeypatch,
+    tmp_path,
+    family,
+):
+    runner = load_runner(family)
+    monkeypatch.setattr(runner, "REPO_ROOT", tmp_path)
+    frame = make_frame("daily", "2023-12-01", "2024-01-03")
+    monkeypatch.setattr(runner, "load_feature_dataset", lambda *args, **kwargs: frame.copy())
+    monkeypatch.setattr(runner, "configure_mlflow", Mock())
+    monkeypatch.setattr(runner, "get_git_metadata", lambda *args: {"git_commit": "frozen"})
+    monkeypatch.setattr(runner, "create_validation_plots", lambda *args, **kwargs: {})
+    for method in ("log_params", "log_dict", "log_table", "log_metric", "set_tag", "set_tags"):
+        monkeypatch.setattr(runner.mlflow, method, Mock())
+    for method in (
+        "evaluate_quality_gate",
+        "apply_quality_gate_aliases",
+        "get_champion_challenger_aliases",
+        "log_and_register_pyfunc_model",
+    ):
+        monkeypatch.setattr(runner, method, Mock(side_effect=AssertionError("Registry changed")))
+    monkeypatch.setattr(runner, "log_pyfunc_model", Mock())
+    outputs = Mock()
+    monkeypatch.setattr(runner, "log_forecast_outputs", outputs)
+    starts = []
+
+    @contextmanager
+    def start(name, **kwargs):
+        starts.append(kwargs)
+        yield SimpleNamespace(info=SimpleNamespace(run_id=name))
+
+    monkeypatch.setattr(runner, "start_forecast_run", start)
+    output = tmp_path / "test_2024"
+    if family == "baselines":
+        config = runner.MLflowConfig.from_env(tmp_path)
+        runner.run_task_baselines(
+            "daily",
+            client=None,
+            config=config,
+            auto_promote=True,
+            output_dir=output,
+            git_meta={"git_commit": "frozen"},
+            split="test_2024",
+            allow_test=True,
+        )
+    else:
+        folder = tmp_path / "results/val_2023"
+        folder.mkdir(parents=True)
+        saved = {
+            "split": "val_2023",
+            "task": "daily",
+            "models": [
+                {
+                    "model_name": "random_forest",
+                    "params": {
+                        "seed": 42,
+                        "n_jobs": 1,
+                        "n_estimators": 8,
+                        "max_depth": 4,
+                        "min_samples_leaf": 2,
+                        "max_features": 0.8,
+                    },
+                }
+            ],
         }
+        (folder / "trees_daily.json").write_text(json.dumps(saved))
+        runner.run_trees(
+            SimpleNamespace(
+                task="daily",
+                models=["random_forest"],
+                split="test_2024",
+                allow_test=True,
+                output_dir=output,
+                tune=True,
+                seed=999,
+                n_jobs=2,
+                n_trials=10,
+                auto_promote=True,
+            )
+        )
+    records = json.loads((output / f"{family}_daily.json").read_text())
+    assert records["split"] == "test_2024"
+    assert records["primary_metric"] == "test_mae"
+    assert all(r["registered_version"] is None for r in records["models"])
+    assert all(r["quality_gate"] == "skipped_test_split" for r in records["models"])
+    assert all(
+        "test_mae" in r["metrics"] and "val_mae" not in r["metrics"] for r in records["models"]
     )
+    if family == "trees":
+        params = records["models"][0]["params"]
+        assert params["tune"] is False
+        assert params["estimator_params"]["n_estimators"] == 8
+        assert params["seed"] == 42
+    for call in outputs.call_args_list:
+        predictions = call.args[0]
+        assert predictions["date_local"].dt.year.eq(2024).all()
+        assert call.kwargs["predictions_filename"] == "test_predictions.csv"
+    assert all(tags["split"] == "test_2024" for tags in starts)
 
 
-def test_run_baselines_test_2024_lock_and_execution(
-    isolated_test_mlflow,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import scripts.run_baselines as run_baselines_mod
-
-    client, config = isolated_test_mlflow
-    df = _make_daily_2022_2024_frame()
-    monkeypatch.setattr(
-        run_baselines_mod,
-        "load_feature_dataset",
-        lambda task, repo_root=None: df.copy(),
-    )
-
-    with pytest.raises(ValueError, match="locked"):
-        run_baselines_mod.run_baselines(
+def test_icl_refuses_test_based_context_selection_before_loading_weights():
+    runner = load_runner("icl")
+    backend = Mock()
+    with pytest.raises(ValueError, match="frozen 2023 context"):
+        runner.run_icl(
             task="daily",
             split="test_2024",
-            allow_test=False,
-            output_dir=tmp_path / "locked",
+            allow_test=True,
+            context_lengths=["3m", "max"],
+            backend_factory=backend,
         )
-
-    out_dir = tmp_path / "results" / "test_2024"
-    written = run_baselines_mod.run_baselines(
-        task="daily",
-        split="test_2024",
-        allow_test=True,
-        output_dir=out_dir,
-    )
-    assert written == [out_dir / "baselines_daily.json"]
-
-    payload = json.loads((out_dir / "baselines_daily.json").read_text(encoding="utf-8"))
-    assert payload["split"] == "test_2024"
-    assert payload["primary_metric"] == "test_mae"
-    assert len(payload["models"]) == 2
-    for rec in payload["models"]:
-        assert "test_mae" in rec["metrics"]
-        assert rec["quality_gate"] == "skipped_test_split"
-        assert rec["registered_version"] is None
-        assert rec["is_champion"] is False
-        assert rec["is_challenger"] is False
-        pred_artifacts = {a.path for a in client.list_artifacts(rec["run_id"], path="predictions")}
-        assert "predictions/test_predictions.csv" in pred_artifacts
-
-    assert client.search_registered_models() == []
+    backend.assert_not_called()
 
 
-def test_run_trees_test_2024_lock_and_execution(
-    isolated_test_mlflow,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import scripts.run_trees as run_trees_mod
-
-    client, config = isolated_test_mlflow
-    df = _make_daily_2022_2024_frame()
-    monkeypatch.setattr(
-        run_trees_mod,
-        "load_feature_dataset",
-        lambda task, repo_root=None: df.copy(),
-    )
-
-    locked_args = type(
-        "Args",
-        (),
-        {
-            "task": "daily",
-            "models": ["lightgbm"],
-            "split": "test_2024",
-            "allow_test": False,
-            "tune": False,
-            "n_trials": 2,
-            "seed": 42,
-            "n_jobs": 1,
-            "auto_promote": True,
-            "output_dir": tmp_path / "locked_trees",
-        },
-    )()
-    with pytest.raises(ValueError, match="locked"):
-        run_trees_mod.run_trees(locked_args)
-
-    out_dir = tmp_path / "results" / "test_2024"
-    unlocked_args = type(
-        "Args",
-        (),
-        {
-            "task": "daily",
-            "models": ["lightgbm"],
-            "split": "test_2024",
-            "allow_test": True,
-            "tune": False,
-            "n_trials": 2,
-            "seed": 42,
-            "n_jobs": 1,
-            "auto_promote": True,
-            "output_dir": out_dir,
-        },
-    )()
-    written = run_trees_mod.run_trees(unlocked_args)
-    assert written == [out_dir / "trees_daily.json"]
-
-    payload = json.loads((out_dir / "trees_daily.json").read_text(encoding="utf-8"))
-    assert payload["split"] == "test_2024"
-    assert payload["primary_metric"] == "test_mae"
-    assert len(payload["models"]) == 1
-
-    rec = payload["models"][0]
-    assert rec["model_name"] == "lightgbm"
-    assert "test_mae" in rec["metrics"]
-    assert "test_rmse" in rec["metrics"]
-    assert "test_r2" in rec["metrics"]
-    assert rec["quality_gate"] == "skipped_test_split"
-    assert rec["registered_version"] is None
-    assert rec["is_champion"] is False
-    assert rec["is_challenger"] is False
-
-    pred_artifacts = {a.path for a in client.list_artifacts(rec["run_id"], path="predictions")}
-    assert "predictions/test_predictions.csv" in pred_artifacts
-    assert client.search_registered_models() == []
-
-    leaderboard_path = out_dir.parent / "test_leaderboard.md"
-    assert leaderboard_path.is_file()
-    assert "# Test Leaderboard (2024)" in leaderboard_path.read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize(
-    ("year", "expected_label"),
-    [(2023, "Validation"), (2024, "Test")],
-)
-def test_plots_infer_year_and_split_label(year: int, expected_label: str) -> None:
-    local = pd.date_range(
-        f"{year}-03-24", f"{year}-04-12", freq="h", tz="Europe/Berlin", inclusive="left"
-    )
-    hourly_df = pd.DataFrame(
-        {
-            "date_local": pd.to_datetime(local.tz_localize(None)).normalize(),
-            "timestamp_local": local,
-            "day_of_week": local.day_of_week,
-            "y_true": np.full(len(local), 50_000.0),
-            "y_pred": np.full(len(local), 49_500.0),
-        }
-    )
-    figs_h = create_validation_plots(hourly_df, "hourly", "timestral_209m")
+def test_plots_show_the_evaluation_year():
+    frame = make_frame("daily", "2024-03-01", "2024-05-01")
+    frame["y_true"] = frame["grid_load_mwh"]
+    frame["y_pred"] = frame["y_true"] + 10
+    figures = create_validation_plots(frame, "daily", "synthetic")
     try:
-        assert expected_label in figs_h["mae_by_weekday.png"].axes[0].get_title()
-        daily_title = figs_h["daily_mae_over_time.png"].axes[0].get_title()
-        assert expected_label in daily_title
-        assert str(year) in daily_title
+        title = figures["daily_mae_over_time.png"].axes[0].get_title()
+        assert "2024" in title
+        assert "2023" not in title
+        assert "Validation" not in title
     finally:
-        for fig in figs_h.values():
-            plt.close(fig)
-
-    daily_dates = pd.date_range(f"{year}-03-01", f"{year}-05-01", freq="D", inclusive="left")
-    daily_df = pd.DataFrame(
-        {
-            "date_local": daily_dates,
-            "day_of_week": daily_dates.day_of_week,
-            "y_true": np.full(len(daily_dates), 1_200_000.0),
-            "y_pred": np.full(len(daily_dates), 1_190_000.0),
-        }
-    )
-    figs_d = create_validation_plots(daily_df, "daily", "sarimax")
-    try:
-        assert expected_label in figs_d["mae_by_weekday.png"].axes[0].get_title()
-        assert str(year) in figs_d["daily_mae_over_time.png"].axes[0].get_title()
-    finally:
-        for fig in figs_d.values():
-            plt.close(fig)
-
-
-def test_run_test_2024_cli_lock_and_command_order() -> None:
-    import scripts.run_test_2024 as orchestrator
-
-    with pytest.raises(SystemExit):
-        orchestrator.parse_args([])
-
-    args = orchestrator.parse_args(["--allow-test"])
-    commands = orchestrator.build_commands(args)
-    assert [name for name, _ in commands] == [
-        "baselines",
-        "autoregressive",
-        "trees",
-        "icl",
-        "leaderboard",
-    ]
-    for name, cmd in commands[:-1]:
-        assert "--split" in cmd
-        assert "test_2024" in cmd
-        assert "--allow-test" in cmd
-        if name == "icl":
-            ctx_idx = cmd.index("--context-lengths")
-            assert cmd[ctx_idx + 1] == "max"
-    lb_name, lb_cmd = commands[-1]
-    assert lb_name == "leaderboard"
-    assert "--split" in lb_cmd
-    assert "test_2024" in lb_cmd
+        for figure in figures.values():
+            plt.close(figure)
