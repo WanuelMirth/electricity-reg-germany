@@ -2,20 +2,20 @@
   "task": "daily",
   "split": "test_2024",
   "primary_metric": "test_mae",
-  "generated_at_utc": "2026-11-29T14:56:34.385028+00:00",
-  "git_commit": "55e605b",
-  "git_dirty": "true",
+  "generated_at_utc": "2026-12-01T13:11:04+00:00",
+  "git_commit": "eb8c739",
+  "git_dirty": "false",
   "models": [
     {
       "model_name": "timestral_209m",
       "model_family": "icl",
-      "run_id": "c848a1f143c1401c9c7aa367292e812a",
+      "run_id": "51334db8c38a41da9ca364974cae54a1",
       "registered_model_name": "de-load-daily",
       "registered_version": null,
       "quality_gate": "skipped_test_split",
       "gate_improvement_pct": null,
-      "runtime_sec": 93.668,
-      "total_sweep_runtime_sec": 93.668,
+      "runtime_sec": 2846.251,
+      "total_sweep_runtime_sec": 2846.251,
       "params": {
         "task": "daily",
         "model_name": "timestral_209m",
@@ -40,7 +40,7 @@
           "wind_speed_kmh_mean"
         ],
         "n_covariates": 11,
-        "device": "auto",
+        "device": "cpu",
         "train_rows": 1826,
         "effective_context_min": 1826,
         "effective_context_max": 2191,
@@ -52,27 +52,25 @@
             "max_history_steps": 32768,
             "effective_context_min": 1826,
             "effective_context_max": 2191,
-            "test_mae": 22618.139344262294,
-            "test_rmse": 30321.38152507803,
-            "test_mase": 0.4206555326926669,
-            "runtime_sec": 93.668,
-            "peak_gpu_memory_mb": 1315.75,
-            "child_run_id": "aa213a56c1544c2ebefedd6ea611781d"
+            "test_mae": 22618.135416666668,
+            "test_rmse": 30321.380214852965,
+            "test_mase": 0.420655459646657,
+            "runtime_sec": 2846.251,
+            "child_run_id": "f2aa1906502a4a3b9e8de148e075ecfc"
           }
         ]
       },
       "metrics": {
-        "test_mae": 22618.139344262294,
-        "test_rmse": 30321.38152507803,
-        "test_mape": 1.8298725013817914,
-        "test_smape": 1.8318594857311405,
-        "test_mase": 0.4206555326926669,
-        "test_mae_weekday": 20440.33081673307,
-        "test_mae_weekend": 24443.433557692308,
-        "test_mae_holiday": 55054.443181818184,
-        "test_r2": 0.9585632801335222,
-        "runtime_sec": 93.668,
-        "peak_gpu_memory_mb": 1315.75
+        "test_mae": 22618.135416666668,
+        "test_rmse": 30321.380214852965,
+        "test_mape": 1.8298721399848166,
+        "test_smape": 1.8318591442618821,
+        "test_mase": 0.420655459646657,
+        "test_mae_weekday": 20440.326334661357,
+        "test_mae_weekend": 24443.43115384615,
+        "test_mae_holiday": 55054.4375,
+        "test_r2": 0.9585632837145878,
+        "runtime_sec": 2846.251
       },
       "aliases_after_run": {
         "champion": null,
@@ -84,13 +82,13 @@
     {
       "model_name": "timeh2o_v1",
       "model_family": "icl",
-      "run_id": "a853ed19e8324f68aad0d1b661034401",
+      "run_id": "82d1722f11954a798f4802fa2f91cd4c",
       "registered_model_name": "de-load-daily",
       "registered_version": null,
       "quality_gate": "skipped_test_split",
       "gate_improvement_pct": null,
-      "runtime_sec": 444.932,
-      "total_sweep_runtime_sec": 444.932,
+      "runtime_sec": 17816.198,
+      "total_sweep_runtime_sec": 17816.198,
       "params": {
         "task": "daily",
         "model_name": "timeh2o_v1",
@@ -115,7 +113,7 @@
           "wind_speed_kmh_mean"
         ],
         "n_covariates": 11,
-        "device": "auto",
+        "device": "cpu",
         "patch_ensemble": true,
         "train_rows": 1826,
         "effective_context_min": 1826,
@@ -128,27 +126,25 @@
             "max_history_steps": 16384,
             "effective_context_min": 1826,
             "effective_context_max": 2191,
-            "test_mae": 23541.335553278688,
-            "test_rmse": 33028.35255373327,
-            "test_mase": 0.4378252736325713,
-            "runtime_sec": 444.932,
-            "peak_gpu_memory_mb": 2050.53,
-            "child_run_id": "6a770eae0c234281ab925a83c5d105fc"
+            "test_mae": 23541.333845628415,
+            "test_rmse": 33028.34859933278,
+            "test_mase": 0.4378252418734365,
+            "runtime_sec": 17816.198,
+            "child_run_id": "e90f6c20b9124f16a569900a1aabfc9c"
           }
         ]
       },
       "metrics": {
-        "test_mae": 23541.335553278688,
-        "test_rmse": 33028.35255373327,
-        "test_mape": 1.9218048984797491,
-        "test_smape": 1.9083841213777812,
-        "test_mase": 0.4378252736325713,
-        "test_mae_weekday": 20411.095258964146,
-        "test_mae_weekend": 25073.2178125,
-        "test_mae_holiday": 80484.47727272728,
-        "test_r2": 0.9508344136809932,
-        "runtime_sec": 444.932,
-        "peak_gpu_memory_mb": 2050.53
+        "test_mae": 23541.333845628415,
+        "test_rmse": 33028.34859933278,
+        "test_mape": 1.9218047318329128,
+        "test_smape": 1.9083839444583786,
+        "test_mase": 0.4378252418734365,
+        "test_mae_weekday": 20411.097250996016,
+        "test_mae_weekend": 25073.20939903846,
+        "test_mae_holiday": 80484.45454545454,
+        "test_r2": 0.9508344254539333,
+        "runtime_sec": 17816.198
       },
       "aliases_after_run": {
         "champion": null,

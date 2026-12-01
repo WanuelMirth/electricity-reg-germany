@@ -1,213 +1,125 @@
 # electricity-reg-germany
 
-Forecasting German electricity grid load (`Netzlast [MWh]`) using SMARD consumption data, Open-Meteo weather covariates, and German calendar/holiday features.
+Day-ahead forecasting of German electricity grid load (`Netzlast [MWh]`) across hourly ($H = 24\text{h}$) and daily ($H = 1\text{d}$) horizons using SMARD consumption records (2019–2024), population-weighted Open-Meteo weather data, and state-weighted German calendar features.
 
-## Forecasting Tasks & Rolling-Origin Setup
+**Team:**
+- Manuel Wirth ([@WanuelMirth](https://github.com/WanuelMirth))
+- Nishit Suthar ([@Nishitsuthar](https://github.com/Nishitsuthar))
+- Romeo Türemis ([@rmtrms](https://github.com/rmtrms))
 
-We solve two tasks under one consistent, leak-free **1-day-ahead rolling-origin setup**:
+## Task & Evaluation Setup
 
-- **Hourly ($H = 24\text{h}$):** Predict the next 24 hourly grid load values, one calendar day at a time.
-- **Daily ($H = 1\text{d}$):** Predict the next daily total grid load, one calendar day at a time.
+- **Two resolutions, one leak-free protocol:** Both hourly (next 24 local hours) and daily (next calendar-day total) models run through one shared local-midnight rolling-origin backtester (`date_local < origin_date` for past observations; target columns stripped from future inputs).
+- **Two-stage temporal split:**
+  - **2023 validation (`val_2023`):** Trained/tuned on `2019–2022` and evaluated across all 365 days of `2023` locally on CPU and an NVIDIA GTX 1080 Ti GPU.
+  - **Locked 2024 test (`test_2024`):** Configurations frozen from `2023` validation (`src/evaluation/frozen.py`, no re-tuning), refitted on `2019–2023`, and evaluated end-to-end across all 366 days of `2024` on Azure Databricks Serverless CPU tracked in MLflow.
+- **Weather:** All models use historical observed weather (`weather_mode=observed_historical`) rather than archived day-ahead weather forecasts; reported accuracy therefore measures retrospective performance under known weather.
 
-Using a shared 1-day-ahead horizon for both tasks keeps the evaluation pipeline unified across model families:
+## Model Families
 
-- **Train & local validation (2019–2023):** Models are trained on `2019–2022` and tuned/compared locally across all 365 days of `2023` (`val_mae` in MWh as primary metric, alongside `RMSE`, `MAPE`, `sMAPE`, `MASE`, and weekday/weekend/holiday MAE slices).
-- **Final test (2024, locked locally):** Models are trained/tuned strictly on `2019–2023`, frozen on December 31, 2023, and stepped forward one day at a time across all 366 days of `2024` on Databricks without peeking at future load or re-tuning on 2024.
+| Family | Models |
+| --- | --- |
+| **Baselines** | `naive_day_before`, `seasonal_naive_week_before` |
+| **Tree-Based** | `random_forest`, `xgboost`, `lightgbm`, `lightgbm_linear`, `catboost` |
+| **Autoregressive** | `ridge_arx`, `spline_arx`, `sarimax` |
+| **Zero-Shot ICL** | `timestral_209m`, `timeh2o_v1` |
 
-## Setup & Commands
+## Locked 2024 Test Results (`test_2024`, Azure Databricks)
+
+Full metrics (`MAPE`, `sMAPE`, `MASE`) are in [`results/test_leaderboard.md`](results/test_leaderboard.md); 2023 validation results and takeaways are in [`results/validation_leaderboard.md`](results/validation_leaderboard.md) and [`results/validation_findings.md`](results/validation_findings.md).
+
+### Hourly ($H = 24\text{h}$, 8,784 rows)
+
+| Rank | Model | Family | MAE (MWh) | RMSE (MWh) | Weekday MAE | Weekend MAE | Holiday MAE |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | `timestral_209m` | icl | **968.2** | **1,335.9** | 939.1 | **933.1** | 1,962.8 |
+| 2 | `timeh2o_v1` | icl | 1,044.3 | 1,683.5 | **933.2** | 941.8 | 4,547.7 |
+| 3 | `spline_arx` | ar | 1,083.7 | 1,522.8 | 1,059.8 | 1,048.1 | 1,965.4 |
+| 4 | `ridge_arx` | ar | 1,092.5 | 1,541.2 | 1,063.1 | 1,064.0 | 2,033.0 |
+| 5 | `lightgbm_linear` | tree | 1,196.6 | 1,549.6 | 1,158.2 | 1,212.3 | 1,922.8 |
+| 6 | `lightgbm` | tree | 1,206.6 | 1,558.0 | 1,178.1 | 1,214.4 | **1,782.7** |
+| 7 | `random_forest` | tree | 1,232.7 | 1,633.8 | 1,212.8 | 1,201.3 | 1,983.2 |
+| 8 | `catboost` | tree | 1,238.6 | 1,635.4 | 1,218.1 | 1,205.6 | 2,019.9 |
+| 9 | `xgboost` | tree | 1,247.0 | 1,652.5 | 1,205.8 | 1,255.9 | 2,103.0 |
+| 10 | `naive_week_before` | baseline | 2,643.0 | 4,089.5 | 2,533.6 | 2,156.8 | 9,734.8 |
+| 11 | `naive_day_before` | baseline | 3,942.2 | 5,896.9 | 3,375.0 | 5,116.4 | 5,784.0 |
+
+### Daily ($H = 1\text{d}$, 366 rows)
+
+| Rank | Model | Family | MAE (MWh) | RMSE (MWh) | Weekday MAE | Weekend MAE | Holiday MAE |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | `sarimax` | ar | **21,142.5** | 30,175.8 | 20,669.5 | **19,588.9** | 46,622.4 |
+| 2 | `catboost` | tree | 22,112.8 | **29,370.1** | 21,377.6 | 22,829.0 | **32,118.2** |
+| 3 | `spline_arx` | ar | 22,218.2 | 32,303.9 | 20,923.1 | 22,888.0 | 45,435.0 |
+| 4 | `timestral_209m` | icl | 22,618.1 | 30,321.4 | 20,440.3 | 24,443.4 | 55,054.4 |
+| 5 | `xgboost` | tree | 22,897.6 | 30,919.8 | 22,367.8 | 22,635.7 | 37,463.9 |
+| 6 | `ridge_arx` | ar | 23,257.1 | 33,145.0 | 21,765.0 | 24,232.4 | 48,084.0 |
+| 7 | `random_forest` | tree | 23,318.7 | 31,650.3 | 22,905.7 | 22,743.1 | 38,184.7 |
+| 8 | `lightgbm_linear` | tree | 23,373.0 | 32,517.8 | 21,944.1 | 22,245.8 | 66,634.3 |
+| 9 | `timeh2o_v1` | icl | 23,541.3 | 33,028.3 | **20,411.1** | 25,073.2 | 80,484.5 |
+| 10 | `lightgbm` | tree | 24,283.5 | 33,177.0 | 22,250.0 | 26,541.0 | 49,341.9 |
+| 11 | `naive_week_before` | baseline | 57,715.7 | 89,643.6 | 54,813.2 | 46,383.8 | 231,083.9 |
+| 12 | `naive_day_before` | baseline | 88,231.1 | 124,177.8 | 73,644.6 | 118,256.7 | 137,190.4 |
+
+## Key Findings
+
+- **Resolution determines the best family:** Zero-shot `timestral_209m` (32k context) led hourly forecasting in both 2023 (824.2 MWh) and 2024 (968.2 MWh), ~10.7% ahead of the best classical hourly model (`spline_arx`). On daily totals (where context caps at 2,191 steps), all ten learned and ICL models compressed into a tight 21.1–24.3 GWh/day band in 2024 led by `sarimax`, `catboost`, and `spline_arx`.
+- **Training range & tree recovery:** Including low-load 2023 in `2019–2023` training removed the downward extrapolation penalty that had hurt axis-aligned trees in 2023, cutting daily tree MAE by 13.8%–24.9% in 2024.
+- **Accuracy vs. compute cost:** Classical models run in seconds to a few minutes on CPU, whereas hourly `timestral_209m` took ~32 minutes on a local GTX 1080 Ti GPU versus ~25.0 hours on Azure Databricks Serverless CPU (producing identical forecasts).
+- **Holidays remain the main weakness:** Major German public holidays drive the largest errors across all model families, especially for `timeh2o_v1` despite its strong weekday accuracy.
+
+## Repository Structure
+
+```text
+.github/workflows/ci-cd.yml   Lint, pytest, and Azure Databricks sync/deploy workflow
+data/                         Raw SMARD CSVs, Open-Meteo cache, and processed feature CSVs
+notebooks/                    Raw data audit and 2019–2023 EDA notebooks
+figures/                      Vector PDF figures generated for the project report
+src/
+  data_loader.py              SMARD loader with Europe/Berlin DST handling
+  weather.py, features.py     5-hub Open-Meteo weather & German calendar/lag builders
+  evaluation/                 Splits, frozen val_2023 loader, metrics, and diagnostic plots
+  models/                     BaseForecaster, backtester, baselines, trees, AR, and ICL models
+  tracking/                   Portable local/Databricks MLflow logging & leaderboard renderer
+scripts/                      CLI runners (baselines, trees, AR, ICL, test_2024), leaderboard,
+                              figure generator, and Databricks Serverless job scripts
+terraform/                    Terraform IaC for Azure Databricks & Unity Catalog
+results/                      val_2023/ & test_2024/ JSON summaries and Markdown leaderboards
+tests/                        Pytest unit tests
+```
+
+## Setup & Running
 
 Requires Python 3.13 and [`uv`](https://docs.astral.sh/uv/).
 
 ```powershell
-# Install dependencies (add `--extra icl` to install TimeH2O-v1 / Timestral-209M)
+# Install dependencies (add --extra icl for GPU/ICL foundation models)
 uv sync
 
-# Run 2023 validation baselines and log runs/models/plots to local MLflow
+# Run 2023 validation per model family (logs to local MLflow SQLite DB)
 uv run python scripts/run_baselines.py
-
-# Tune and evaluate tree models on both tasks (10 trials per configuration/task)
 uv run python scripts/run_trees.py
-
-# Run 2023 autoregressive models (Ridge-ARX, Spline-ARX, daily SARIMAX) with train-only CV
 uv run python scripts/run_autoregressive.py
+uv run --extra icl python scripts/run_icl.py
 
-# Run 2023 ICL foundation models (TimeH2O-v1, Timestral-209M) across 3m & 1y contexts
-uv run --no-sync python scripts/run_icl.py
+# Unified locked 2024 test run (preflight check, then full execution)
+uv run --extra icl python scripts/run_test_2024.py --dry-run
+uv run --extra icl python scripts/run_test_2024.py --allow-test
 
-# Optional strict approval mode (assigns @challenger only; promote manually)
-uv run python scripts/run_baselines.py --no-auto-promote
-uv run python scripts/run_trees.py --no-auto-promote
-uv run python scripts/run_autoregressive.py --no-auto-promote
-uv run --no-sync python scripts/run_icl.py --no-auto-promote
-uv run python scripts/promote_model.py --task all
+# Rebuild Markdown leaderboards and report PDF figures
+uv run python scripts/build_leaderboard.py --split test_2024
+uv run python scripts/generate_report_figures.py
 
-# Build Markdown leaderboard from stored JSON summaries (or --split test_2024 later)
-uv run python scripts/build_leaderboard.py
-
-# Open local MLflow UI (Models -> @champion/@challenger aliases; Experiments -> Artifacts/plots)
+# Inspect local MLflow runs & plots, and run lint/tests
 uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db
-
-# Lint and run tests
 uv run ruff check .
 uv run pytest
 ```
 
-## Project Structure
+For cloud execution, merging into `main` syncs the repo to Azure Databricks and deploys the frozen-config Serverless `test_2024` workflow defined in `scripts/databricks/deploy_jobs.py` and `.github/workflows/ci-cd.yml`.
 
-```text
-data/                     Raw SMARD CSVs, Open-Meteo cache, and processed feature CSVs
-notebooks/                EDA and raw data audit notebooks (2019–2023)
-src/
-  data_loader.py          SMARD CSV loader with Europe/Berlin DST handling
-  weather.py              Open-Meteo population-weighted German weather loader
-  features.py             Calendar/holiday features and DST-safe day-ahead lag builders
-  outliers.py             Retrospective EDA comparison helpers
-  evaluation/             Train/val/test splits, rolling-origin iterator, metrics, plots
-  models/                 BaseForecaster, backtest runner, baselines, trees, autoregressive, icl
-  tracking/               Portable MLflow logging, quality gate, aliases, leaderboard renderer
-scripts/                  CLI runners: run_baselines.py, run_trees.py, run_autoregressive.py,
-                          run_icl.py, run_test_2024.py, build_leaderboard.py, promote_model.py
-results/
-  validation_leaderboard.md   Combined 2023 validation table (generated via build_leaderboard.py)
-  validation_findings.md      Concise 2023 validation takeaways per model family
-  val_2023/*.json             Git-tracked 2023 per-family summaries (future test: test_2024/)
-tests/                    Pytest unit tests
-mlruns/                   Local gitignored MLflow SQLite DB + logged plots/artifacts
-```
+## Data & License Attribution
 
-## Model Families & Team Workflow
-
-`data/processed/*.csv` stores only raw load and known-future covariates (no target lags):
-- **Baselines (`src/models/baselines.py`):** `naive_day_before` (`lag_24h` / `lag_1d`) and `seasonal_naive_week_before` (`lag_168h` / `lag_7d`).
-- **Tree models (`src/models/trees.py`):** Random Forest, XGBoost, LightGBM, LightGBM linear trees, and CatBoost, using the shared tree feature builder and Optuna tuning within the training years.
-- **Autoregressive (`src/models/autoregressive.py`):** `ridge_arx` (24h-stratified / daily Ridge-ARX), `spline_arx` (GAM/LEAR-style B-spline ARX with full yesterday 24h profile on hourly), and `sarimax` (daily `SARIMAX(p,d,q)(P,D,Q,7)`), tuned strictly on `train_df` via inner-year CV.
-- **ICL models (`src/models/icl.py`):** `timeh2o_v1` (`h2oai/timeh2o-v1`) and `timestral_209m` (`mistralai/Timestral-209M`), using raw past load + `HOURLY_ICL_COVARIATE_COLS` / `DAILY_ICL_COVARIATE_COLS` without manual target lags.
-
-**Working across branches:**
-1. Pull `main` and run `uv run python scripts/run_baselines.py` once locally so your local `mlruns/mlflow.db` has the baseline `@champion` to compare against.
-2. Implement your model family in `src/models/` + CLI runner in `scripts/`, saving JSON summaries to `results/val_2023/<family>_<task>.json`.
-3. Run `uv run python scripts/build_leaderboard.py` to refresh `results/validation_leaderboard.md`.
-4. Commit code + `results/` (never `mlruns/`). For Databricks/Unity Catalog later, override `MLFLOW_TRACKING_URI`, `MLFLOW_REGISTRY_URI`, and `MLFLOW_UC_PREFIX`.
-
-## Data Attribution
-
-- Load data: Bundesnetzagentur | SMARD.de (see `data/smard-user-guide-09-2021-data.pdf`).
-- Weather data: Open-Meteo historical archive.
-
-## Tree models
-
-Run from the repository root after `uv sync`. On macOS, LightGBM and XGBoost
-also need the native OpenMP runtime: `brew install libomp`.
-
-```bash
-# First complete run: LightGBM, hourly and daily
-uv run python scripts/run_trees.py --models lightgbm --n-trials 10
-
-# All five configurations, separately for hourly and daily data
-uv run python scripts/run_trees.py --models all --n-trials 10
-
-# Individual models/tasks or an untuned first check
-uv run python scripts/run_trees.py --models random_forest xgboost catboost --task hourly
-uv run python scripts/run_trees.py --models lightgbm --no-tune
-
-# Keep the shared champion unchanged when a better candidate is found
-uv run python scripts/run_trees.py --no-auto-promote
-
-# Inspect the same tracking database used by baselines
-uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --port 5002
-```
-
-**Training protocol:** fit trial models on 2019–2021 (or 2019–2022 for `test_2024`), select hyperparameters by
-the final training year's MAE, then refit on all training years. The shared rolling backtest evaluates all days
-of the target split with fixed fitted models and updated past-load features. Each local
-forecast starts at midnight and predicts the following calendar day: 23, 24 or
-25 hourly rows, or one daily total. It assumes the entire previous day's load
-is available then. Access to `test_2024` is locked by default and requires `--split test_2024 --allow-test`.
-
-All models use the existing 23 hourly / 19 daily features. Only the
-first seven training days are removed for missing lag history; any remaining
-non-finite inputs fail explicitly. Linear-tree LightGBM uses a scaler fitted
-on each training partition, including a fresh scaler for the final refit.
-
-**Weather qualification:** models use the processed historical observed
-weather, for consistency with the team's existing weather-assisted models.
-These are retrospective experiments, not evaluations using weather forecasts
-available on the forecast date. Runs carry `weather_mode=observed_historical`.
-
-Each model logs the shared metrics and plots, plus R², runtime, the Optuna trial
-history, exact features, feature importances and the fitted model. Tree feature
-importances are model-specific diagnostics, not causal effects or directly
-comparable numbers across different libraries. No outliers are automatically
-removed. `--n-trials` controls a bounded search; ten trials are a starting budget,
-not an exhaustive optimization. Seeds are fixed and Optuna trials run serially;
-`--n-jobs` controls estimator threads (default 2).
-
-The tree runner disables MLflow usage telemetry by default. Experiment tracking
-still writes normally to the configured local database (or an explicitly
-configured remote tracking service).
-
-Results are checkpointed after each model in `results/val_2023/trees_hourly.json`
-and `trees_daily.json`. Selecting
-individual models updates their entries while retaining other model entries.
-The shared leaderboard is rebuilt at the end. Commit code and JSON/Markdown
-results, never the local MLflow database or artifacts.
-
-## ICL models
-
-Install the optional ICL dependencies (`h2ofm`, `timestral`, `torch`) into the environment:
-
-```powershell
-uv sync --extra icl
-```
-
-- **GTX 1080 Ti (Pascal `sm_61`) note:** PyTorch 2.10+ default `cu128` wheels dropped `sm_61`, while the CUDA 12.6 (`cu126`) wheels still support Pascal. After `uv sync --extra icl`, install the `cu126` PyTorch wheel and pass `--no-sync` (or `--extra icl` when not overriding `torch`) to `uv run` so it does not reset `.venv`:
-  ```powershell
-  uv pip install --force-reinstall --no-deps "torch>=2.10,<3" --index-url https://download.pytorch.org/whl/cu126
-  uv run --no-sync python scripts/run_icl.py --task daily --max-origins 5
-  ```
-- **Licensing & Hugging Face access:**
-  - `h2oai/timeh2o-v1` is **auto-gated** under the **H2O Model Non-Commercial License v1.0** (valid for university coursework/research). Create a free Hugging Face account, click **"Agree and access repository"** on `https://huggingface.co/h2oai/timeh2o-v1`, generate a Read token at `https://huggingface.co/settings/tokens`, and either run `uv run --no-sync hf auth login` once or set `$env:HF_TOKEN = "hf_..."` in PowerShell.
-  - `mistralai/Timestral-209M` is **not gated** (`Modified MIT` weights, `Apache 2.0` code) — no token required.
-
-```powershell
-# Quick 5-day dry-run smoke test (skips MLflow logging, JSON summaries, and registry)
-uv run --no-sync python scripts/run_icl.py --task daily --max-origins 5
-
-# Default val_2023 context sweep (3m and 1y) for both models and tasks
-uv run --no-sync python scripts/run_icl.py
-
-# Include max context (16,384 steps for TimeH2O-v1, 32,768 for Timestral-209M) once timing/VRAM is verified
-uv run --no-sync python scripts/run_icl.py --models timestral_209m --context-lengths 3m 1y max
-
-# Final locked 2024 test evaluation on Databricks GPU
-uv run --extra icl python scripts/run_icl.py --split test_2024 --allow-test --context-lengths max
-```
-
-**Context sweep & storage:** Each `(task, model)` evaluates all requested context presets on `val_2023` under nested MLflow child runs, records runtime and peak GPU VRAM (`peak_gpu_memory_mb`), logs the full comparison table to `tuning/context_sweep.json`, and keeps the winning context version per model in `results/val_2023/icl_<task>.json`, `results/validation_leaderboard.md`, and the MLflow Model Registry. Like the tree and autoregressive families, ICL models use `weather_mode=observed_historical` and strict midnight day-ahead rolling origins (`date_local < origin_date`).
-
-## Final Locked Test Run (`test_2024`)
-
-All four model families share the unified `--split test_2024 --allow-test` contract (training/tuning strictly on `2019–2023`, evaluating all 366 days of `2024` one day at a time, saving summaries to `results/test_2024/*.json` and `results/test_leaderboard.md`, and logging `test_predictions.csv` + PyFunc models to MLflow without modifying `@champion`/`@challenger` aliases).
-
-On the local GTX 1080 Ti (`cu126`), always pass `--no-sync` to `uv run` so `uv` keeps the Pascal-compatible PyTorch wheel; on Databricks/modern CUDA, use `--extra icl` instead.
-
-```powershell
-# 1. Preflight check & command preview (verifies 2024 data, CUDA GPU, and HF model cache)
-uv run --no-sync python scripts/run_test_2024.py --dry-run
-
-# 2. Full unified test_2024 evaluation across all 4 families + test_leaderboard.md
-uv run --no-sync python scripts/run_test_2024.py --allow-test
-
-# Optional: run or resume a subset of families (e.g., ICL only)
-uv run --no-sync python scripts/run_test_2024.py --allow-test --families icl
-```
-
-Equivalent individual commands:
-
-```powershell
-uv run --no-sync python scripts/run_baselines.py --split test_2024 --allow-test
-uv run --no-sync python scripts/run_autoregressive.py --split test_2024 --allow-test
-uv run --no-sync python scripts/run_trees.py --split test_2024 --allow-test
-uv run --no-sync python scripts/run_icl.py --split test_2024 --allow-test --context-lengths max
-uv run --no-sync python scripts/build_leaderboard.py --split test_2024
-```
+- **Load data:** Bundesnetzagentur | SMARD.de (`data/smard-user-guide-09-2021-data.pdf`).
+- **Weather data:** Open-Meteo historical archive API.
+- **ICL models:** `mistralai/Timestral-209M` (Modified MIT weights / Apache 2.0 code) and `h2oai/timeh2o-v1` (H2O Model Non-Commercial License v1.0).

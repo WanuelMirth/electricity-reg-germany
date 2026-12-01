@@ -2,14 +2,14 @@
   "task": "daily",
   "split": "test_2024",
   "primary_metric": "test_mae",
-  "generated_at_utc": "2026-11-29T13:57:00.149829+00:00",
-  "git_commit": "55e605b",
-  "git_dirty": "true",
+  "generated_at_utc": "2026-11-30T00:26:56+00:00",
+  "git_commit": "eb8c739",
+  "git_dirty": "false",
   "models": [
     {
       "model_name": "seasonal_naive_week_before",
       "model_family": "baseline",
-      "run_id": "e997454ea551484dbd84eceb7e89d1cb",
+      "run_id": "e4332bf7dd584feaaea1a14b2f2c5739",
       "registered_model_name": "de-load-daily",
       "registered_version": null,
       "quality_gate": "skipped_test_split",
@@ -39,7 +39,7 @@
     {
       "model_name": "naive_day_before",
       "model_family": "baseline",
-      "run_id": "33085fdf5b714aa8918b6f33d115b8ae",
+      "run_id": "50e55968e85f4e87b1bb01b705d9a0bc",
       "registered_model_name": "de-load-daily",
       "registered_version": null,
       "quality_gate": "skipped_test_split",
