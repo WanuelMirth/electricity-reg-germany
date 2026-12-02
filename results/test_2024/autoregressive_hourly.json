@@ -1,0 +1,80 @@
+{
+  "task": "hourly",
+  "split": "test_2024",
+  "primary_metric": "test_mae",
+  "generated_at_utc": "2026-11-30T00:37:36+00:00",
+  "git_commit": "eb8c739",
+  "git_dirty": "false",
+  "models": [
+    {
+      "model_name": "spline_arx",
+      "model_family": "autoregressive",
+      "run_id": "457fecc13f694f7abca7678d217c0afd",
+      "registered_model_name": "de-load-hourly",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 202.72225491900008,
+      "params": {
+        "task": "hourly",
+        "tune": false,
+        "selected_alpha": 50.0,
+        "selected_n_knots": 5,
+        "selected_include_trend": false,
+        "uses_prev_day_24h_profile": true,
+        "n_input_features": 53,
+        "stratified_by_hour": true
+      },
+      "metrics": {
+        "test_mae": 1083.7053537422423,
+        "test_rmse": 1522.8003826317945,
+        "test_mape": 2.064804266719808,
+        "test_smape": 2.0564754114954136,
+        "test_mase": 0.43985657162798925,
+        "test_mae_weekday": 1059.8077774746996,
+        "test_mae_weekend": 1048.125269193542,
+        "test_mae_holiday": 1965.398120671152
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    },
+    {
+      "model_name": "ridge_arx",
+      "model_family": "autoregressive",
+      "run_id": "5fd3e64c7e454d1ebcff5aa46e993f4d",
+      "registered_model_name": "de-load-hourly",
+      "registered_version": null,
+      "quality_gate": "skipped_test_split",
+      "gate_improvement_pct": null,
+      "runtime_sec": 83.3054596909999,
+      "params": {
+        "task": "hourly",
+        "tune": false,
+        "selected_alpha": 10.0,
+        "selected_include_trend": false,
+        "n_features": 36,
+        "stratified_by_hour": true
+      },
+      "metrics": {
+        "test_mae": 1092.5147333945881,
+        "test_rmse": 1541.220682004657,
+        "test_mape": 2.084362908347488,
+        "test_smape": 2.076824238593354,
+        "test_mase": 0.44343214087166744,
+        "test_mae_weekday": 1063.1298686599844,
+        "test_mae_weekend": 1063.964035792182,
+        "test_mae_holiday": 2032.957787852386
+      },
+      "aliases_after_run": {
+        "champion": null,
+        "challenger": null
+      },
+      "is_champion": false,
+      "is_challenger": false
+    }
+  ]
+}
